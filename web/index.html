@@ -1,133 +1,255 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Certificates · Credential Desk</title>
-  <link rel="stylesheet" href="/style.css">
-  <script defer src="/vue.global.prod.js"></script>
-  <script defer src="/app.js"></script>
-</head>
-<body>
-<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
-  <symbol id="seal" viewBox="0 0 24 24"><circle cx="12" cy="9" r="7"/><path d="m9 9 2 2 4-4M7.5 14.5 6 22l6-3 6 3-1.5-7.5"/></symbol>
-  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-  <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
-  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
-  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
-  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
-  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
-  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
-  <symbol id="sort" viewBox="0 0 24 24"><path d="M7 20V4L3 8m14-4v16l4-4"/></symbol>
-</svg>
-<div id="app" v-cloak>
-  <header><div class="wrap bar">
-    <div class="brand"><span class="logo"><icon name="seal"></icon></span>Credential Desk</div>
-    <label class="account"><span class="avatar">{{ isEast ? 'AL' : 'BO' }}</span>
-      <select v-model="actor" aria-label="Admin actor" @change="switchActor">
-        <option value="alice@east.test">alice@east.test</option>
-        <option value="bob@west.test">bob@west.test</option>
-      </select><icon name="down"></icon>
-    </label>
-  </div></header>
-  <main class="wrap">
-    <div class="heading">
-      <div><h1>Certificates</h1><div class="zone"><strong>{{ tenant }}</strong><span>·</span><icon name="clock"></icon>{{ zone }}</div></div>
-      <div class="actions">
-        <button :disabled="exporting || loading || !total || !!error" @click="download"><icon name="download"></icon>{{ exporting ? 'Exporting…' : 'Export CSV' }}</button>
-        <button class="primary" @click="openIssue"><icon name="plus"></icon>Bulk issue</button>
-      </div>
-    </div>
-    <p v-if="notice" role="alert" class="alert">{{ notice }}</p>
-    <section class="panel" aria-label="Certificate register">
-      <div class="toolbar">
-        <label class="search"><icon name="search"></icon>
-          <input type="search" placeholder="Search learner or serial number" aria-label="Search learner or serial number"
-                 v-model="q" @input="queueSearch" @keydown.enter="go(1)">
-        </label>
-        <label class="sort"><icon name="sort"></icon><select v-model="sorting" aria-label="Sort certificates" @change="go(1)">
-          <option v-for="(label,key) in sorts" :value="key">{{ label }}</option>
-        </select><icon name="down"></icon></label>
-      </div>
-      <div v-if="loading" class="state" role="status">Loading certificates…</div>
-      <div v-else-if="error" class="state" role="alert">{{ error }}<button @click="load">Retry</button></div>
-      <div v-else-if="!total" class="state" role="status"><b>No certificates found</b>
-        <button v-if="q" @click="q='';go(1)">Clear search</button>
-      </div>
-      <template v-else>
-        <div class="tablewrap"><table>
-          <thead><tr>
-            <th v-for="(label,key) in columns" :aria-sort="sort===key ? (order==='asc'?'ascending':'descending') : 'none'">
-              <button @click="sortBy(key)">{{ label }}<span v-if="sort===key">{{ order==='asc'?'↑':'↓' }}</span></button>
-            </th><th aria-label="Details"></th>
-          </tr></thead>
-          <tbody><tr v-for="row in rows" :key="row.id" @click="openDetail(row.id)">
-            <td><button class="learner" :aria-label="'View '+row.learner+' '+row.serial"><span class="avatar" :class="'hue'+(row.id%5)">{{ initials(row.learner) }}</span>{{ row.learner }}</button></td>
-            <td>{{ row.course }}</td><td><code>{{ row.serial }}</code></td>
-            <td>{{ row.local_date }} <span class="time">{{ row.local_time.slice(11) }}</span></td>
-            <td><badge :status="row.status"></badge></td><td><icon name="right"></icon></td>
-          </tr></tbody>
-        </table></div>
-        <footer>
-          <span>{{ ((page-1)*size+1).toLocaleString() }}–{{ Math.min(page*size,total).toLocaleString() }} of {{ total.toLocaleString() }}</span>
-          <div class="actions">
-            <button :disabled="page===1" @click="go(page-1)" aria-label="Previous page"><icon name="right" class="prev"></icon></button>
-            <span>Page {{page}} of {{pages}}</span>
-            <button :disabled="page>=pages" @click="go(page+1)" aria-label="Next page"><icon name="right"></icon></button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Certificates · Credential Desk</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/vue.global.prod.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+      <symbol id="seal" viewBox="0 0 24 24">
+        <circle cx="12" cy="9" r="7" />
+        <path d="m9 9 2 2 4-4M7.5 14.5 6 22l6-3 6 3-1.5-7.5" />
+      </symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" /></symbol>
+      <symbol id="search" viewBox="0 0 24 24">
+        <circle cx="10" cy="10" r="7" />
+        <path d="m15 15 6 6" />
+      </symbol>
+      <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" /></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" /></symbol>
+      <symbol id="clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7v5l3 2" />
+      </symbol>
+      <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" /></symbol>
+      <symbol id="sort" viewBox="0 0 24 24"><path d="M7 20V4L3 8m14-4v16l4-4" /></symbol>
+    </svg>
+    <div id="app" v-cloak>
+      <header>
+        <div class="wrap bar">
+          <div class="brand">
+            <span class="logo"><icon name="seal"></icon></span>Credential Desk
           </div>
-        </footer>
-      </template>
-    </section>
-  </main>
-
-  <dialog ref="modal" aria-labelledby="dialog-title" @cancel.prevent="close">
-    <div class="dialog-head"><h2 id="dialog-title">{{ mode==='issue'?'Bulk issue':'Certificate details' }}</h2>
-      <button class="plain" :disabled="busy" @click="close" aria-label="Close"><icon name="close"></icon></button>
-    </div>
-    <div class="body">
-      <p v-if="problem" role="alert" class="alert">{{problem}}</p>
-      <p v-if="fetching" role="status">Loading…</p>
-      <template v-else-if="mode==='issue' && result">
-        <h3>Issuance complete</h3>
-        <p role="status">{{ result.counts.issued }} issued · {{ result.counts.skipped }} skipped · {{ result.counts.failed }} failed</p>
-        <div class="outcomes"><div v-for="r in result.outcomes.slice(0,shown)" :key="r.learner_id" class="outcome">
-          <div><strong>{{r.learner}}</strong><small>{{r.reason || r.serial}}</small></div><badge :status="r.status"></badge>
-        </div><button v-if="shown<result.outcomes.length" @click="shown+=100">Show more</button></div>
-        <div class="end"><button class="primary" @click="close">Done</button></div>
-      </template>
-      <template v-else-if="mode==='issue' && course">
-        <label class="field">Course
-          <select v-model="courseId" :disabled="busy || !!attempt">
-            <option v-for="item in courses" :value="item.id">{{ item.title }}</option>
-          </select>
-        </label>
-        <h3>{{ course.eligible.toLocaleString() }} of {{ course.enrolled.toLocaleString() }} learners eligible</h3>
-        <p>Issue certificates to all eligible learners in {{tenant}}. Incomplete and previously certified learners will be skipped.</p>
-        <div class="end">
-          <button :disabled="busy" @click="close">Cancel</button>
-          <button class="primary" :disabled="busy" @click="issue">{{busy?'Issuing…':attempt?'Retry same request':'Issue certificates'}}</button>
+          <label class="account"
+            ><span class="avatar">{{ actor.slice(0,2).toUpperCase() }}</span>
+            <select v-model="actor" aria-label="Admin actor" @change="switchActor">
+              <option value="alice@east.test">alice@east.test</option>
+              <option value="bob@west.test">bob@west.test</option></select
+            ><icon name="down"></icon>
+          </label>
         </div>
-      </template>
-      <template v-else-if="detail">
-        <div class="profile"><span class="avatar">{{initials(detail.learner)}}</span>
-          <div><h3>{{detail.learner}}</h3>{{detail.course}}</div><badge :status="detail.status"></badge>
+      </header>
+      <main class="wrap">
+        <div class="heading">
+          <div>
+            <h1>Certificates</h1>
+            <div v-if="zone" class="zone">
+              <strong>{{ tenant }}</strong><span>·</span><icon name="clock"></icon>{{ zone }}
+            </div>
+          </div>
+          <div class="actions">
+            <button :disabled="exporting || loading || !total || !!error" @click="download">
+              <icon name="download"></icon>{{ exporting ? 'Exporting…' : 'Export CSV' }}
+            </button>
+            <button class="primary" @click="openIssue"><icon name="plus"></icon>Bulk issue</button>
+          </div>
         </div>
-        <dl><dt>Serial number</dt><dd><code>{{detail.serial}}</code></dd>
-          <dt>Issued</dt><dd>{{detail.local_time}}<small>{{detail.zone}}</small></dd></dl>
-        <h3>Activity</h3>
-        <div v-for="event in detail.audit" class="event"><b>{{title(event.action)}}</b> by {{event.actor}}<small>{{event.local_time}}</small></div>
-        <div v-if="detail.status==='ACTIVE'" class="end">
-          <template v-if="confirming">
-            <strong>Revoke this certificate? This cannot be undone.</strong>
-            <button :disabled="busy" @click="confirming=false">Cancel</button>
-            <button class="danger" :disabled="busy" @click="revoke">{{busy?'Revoking…':'Confirm revocation'}}</button>
+        <p v-if="notice" role="alert" class="alert">{{ notice }}</p>
+        <div v-if="pendingCount" class="pending" role="status">
+          <span
+            >Issuance awaiting confirmation for {{ pendingCount }}
+            {{pendingCount===1?'course':'courses'}}.</span
+          >
+          <button @click="openIssue">Recover result</button>
+        </div>
+        <section class="panel" aria-label="Certificate register">
+          <div class="toolbar">
+            <label class="search"
+              ><icon name="search"></icon>
+              <input
+                type="search"
+                placeholder="Search learner or serial number"
+                aria-label="Search learner or serial number"
+                v-model="q"
+                @input="queueSearch"
+                @keydown.enter="go(1)"
+              />
+            </label>
+            <label class="sort"
+              ><icon name="sort"></icon
+              ><select v-model="sorting" aria-label="Sort certificates" @change="go(1)">
+                <option v-for="(label,key) in sorts" :value="key">{{ label }}</option></select
+              ><icon name="down"></icon
+            ></label>
+          </div>
+          <div v-if="loading" class="state" role="status">Loading certificates…</div>
+          <div v-else-if="error" class="state" role="alert">
+            {{ error }}<button @click="load">Retry</button>
+          </div>
+          <div v-else-if="!total" class="state" role="status">
+            <b>No certificates found</b>
+            <button v-if="q" @click="q='';go(1)">Clear search</button>
+          </div>
+          <template v-else>
+            <div class="tablewrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th
+                      v-for="(label,key) in columns"
+                      :aria-sort="sort===key ? (order==='asc'?'ascending':'descending') : 'none'"
+                    >
+                      <button @click="sortBy(key)">
+                        {{ label }}<span v-if="sort===key">{{ order==='asc'?'↑':'↓' }}</span>
+                      </button>
+                    </th>
+                    <th aria-label="Details"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in rows" :key="row.id" @click="openDetail(row.id)">
+                    <td>
+                      <button class="learner" :aria-label="'View '+row.learner+' '+row.serial">
+                        <span class="avatar" :class="'hue'+(row.id%5)">{{ initials(row.learner) }}</span>{{
+                        row.learner }}
+                      </button>
+                    </td>
+                    <td>{{ row.course }}</td>
+                    <td><code>{{ row.serial }}</code></td>
+                    <td>{{ row.local_date }} <span class="time">{{ row.local_time.slice(11) }}</span></td>
+                    <td><badge :status="row.status"></badge></td>
+                    <td><icon name="right"></icon></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <footer>
+              <span
+                >{{ ((page-1)*size+1).toLocaleString() }}–{{ Math.min(page*size,total).toLocaleString() }}
+                of {{ total.toLocaleString() }}</span
+              >
+              <div class="actions">
+                <button :disabled="page===1" @click="go(page-1)" aria-label="Previous page">
+                  <icon name="right" class="prev"></icon>
+                </button>
+                <span>Page {{page}} of {{pages}}</span>
+                <button :disabled="page>=pages" @click="go(page+1)" aria-label="Next page">
+                  <icon name="right"></icon>
+                </button>
+              </div>
+            </footer>
           </template>
-          <button v-else class="warn" @click="confirming=true">Revoke certificate</button>
+        </section>
+      </main>
+
+      <dialog ref="modal" aria-labelledby="dialog-title" @cancel.prevent="close">
+        <div class="dialog-head">
+          <h2 id="dialog-title">{{ mode==='issue'?'Bulk issue':'Certificate details' }}</h2>
+          <button class="plain" :disabled="busy" @click="close" aria-label="Close">
+            <icon name="close"></icon>
+          </button>
         </div>
-      </template>
-      <button v-else-if="problem" @click="mode==='issue'?openIssue():openDetail(detailId)">Retry</button>
+        <div class="body">
+          <p v-if="problem" role="alert" class="alert">{{problem}}</p>
+          <p v-if="fetching" role="status">Loading…</p>
+          <template v-else-if="mode==='issue' && result">
+            <h3>Issuance complete</h3>
+            <small
+              >{{ course.title }} · {{ tenant }} · Operation {{ result.operation_id.slice(0,8) }}</small
+            >
+            <p role="status">
+              {{ result.counts.issued }} issued · {{ result.counts.skipped }} skipped · {{
+              result.counts.failed }} failed
+            </p>
+            <div class="outcomes" ref="outcomes">
+              <div v-for="r in result.outcomes" :key="r.learner_id" class="outcome">
+                <div><strong>{{r.learner}}</strong><small>{{r.reason || r.serial}}</small></div>
+                <badge :status="r.status"></badge>
+              </div>
+            </div>
+            <div class="end">
+              <template v-if="result.pages>1">
+                <button
+                  :disabled="busy || result.page===1"
+                  @click="resultPage(result.page-1)"
+                  aria-label="Previous results"
+                >
+                  <icon name="right" class="prev"></icon>
+                </button>
+                <span>{{result.page}} / {{result.pages}}</span>
+                <button
+                  :disabled="busy || result.page===result.pages"
+                  @click="resultPage(result.page+1)"
+                  aria-label="Next results"
+                >
+                  <icon name="right"></icon>
+                </button>
+              </template>
+              <button class="primary" :disabled="busy" @click="close">Done</button>
+            </div>
+          </template>
+          <template v-else-if="mode==='issue' && course">
+            <label class="field"
+              >Course
+              <select v-model="courseId" :disabled="busy" @change="resume">
+                <option v-for="item in courses" :value="item.id">{{ item.title }}</option>
+              </select>
+            </label>
+            <h3>
+              {{ course.eligible.toLocaleString() }} of {{ course.enrolled.toLocaleString() }} learners
+              eligible
+            </h3>
+            <p>
+              Issue certificates to all eligible learners in {{tenant}}. Incomplete and previously certified
+              learners will be skipped.
+            </p>
+            <div class="end">
+              <button :disabled="busy" @click="close">Cancel</button>
+              <button class="primary" :disabled="busy" @click="issue">
+                {{busy?'Issuing…':attempt?'Retry same request':'Issue certificates'}}
+              </button>
+            </div>
+          </template>
+          <template v-else-if="detail">
+            <div class="profile">
+              <span class="avatar">{{initials(detail.learner)}}</span>
+              <div>
+                <h3>{{detail.learner}}</h3>
+                {{detail.course}}
+              </div>
+              <badge :status="detail.status"></badge>
+            </div>
+            <dl>
+              <dt>Serial number</dt>
+              <dd><code>{{detail.serial}}</code></dd>
+              <dt>Issued</dt>
+              <dd>{{detail.local_time}}<small>{{detail.zone}}</small></dd>
+            </dl>
+            <h3>Activity</h3>
+            <div v-for="event in detail.audit" class="event">
+              <b>{{title(event.action)}}</b> by {{event.actor}}<small>{{event.local_time}}</small>
+            </div>
+            <div v-if="detail.status==='ACTIVE'" class="end">
+              <template v-if="confirming">
+                <strong>Revoke this certificate? This cannot be undone.</strong>
+                <button :disabled="busy" @click="confirming=false">Cancel</button>
+                <button class="danger" :disabled="busy" @click="revoke">
+                  {{busy?'Revoking…':'Confirm revocation'}}
+                </button>
+              </template>
+              <button v-else class="warn" @click="confirming=true">Revoke certificate</button>
+            </div>
+          </template>
+          <button v-else-if="problem" @click="mode==='issue'?openIssue():openDetail(detailId)">
+            Retry
+          </button>
+        </div>
+      </dialog>
     </div>
-  </dialog>
-</div>
-</body>
+  </body>
 </html>

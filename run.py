@@ -32,6 +32,10 @@ if __name__ == "__main__":
             subprocess.check_call([sys.executable, "-m", "pip", "install", "-r", "requirements.txt"])
         else:
             sys.exit(subprocess.call([str(python), "run.py", *sys.argv[1:]]))
+    if "--ui-check" in sys.argv:
+        import ui_check
+        ui_check.main(int(os.getenv("PORT","8128")))
+        sys.exit(0)
     if "--large" in sys.argv:
         os.environ.setdefault("CERT_DB", str(ROOT / "data" / "large.sqlite3"))
         from database import generate
