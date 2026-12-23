@@ -1,0 +1,9 @@
+# Interaction evidence
+
+One Codex desktop conversation was used for planning, implementation, testing, written responses and documentation. Its ID, recorded model, UTC time range and commits are in [the index](session-index.csv). Section 6 follows the revised instruction in the conversation allowing AI. No independent-authorship declaration is made.
+
+The JSONL is a chronological export derived from the local Codex event log. It retains recorded user requests, public assistant messages, tool inputs, outputs, failed commands, edits, timestamps and call IDs. The browser images remain attached to their original tool results. Edits made via the patch helper are visible inside the execution inputs. An execution can start work in a numbered cell and report its result in a later wait. Git records the resulting files.
+
+The raw desktop log also contains private runtime records unrelated to the submitted conversation. This export excludes internal instructions and reasoning, platform metadata, tool manuals, duplicated events and encrypted runtime fields. Local account and messaging identifiers and a third-party contact address are redacted. Tool output already shortened by the runtime cannot be expanded here. The end timestamp is the export cutoff. Final self-packaging, archive checks and the chat delivery message can fall after that cutoff. The index lists the commits through documentation, excluding the self-referential evidence commit. The full local history is in the Git bundle.
+
+Tools used in this session include Codex with shell and patch tools, PowerShell, Git, Python, PyMuPDF for reading the brief, SQLite, FastAPI, Uvicorn, TestClient, the Python standard-library HTTP client, tzdata, npm, curl, the Vue browser distribution and the in-app browser with Computer Use and Playwright controls. No second AI session, external collaborator or inline autocomplete was used for this work.

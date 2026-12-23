@@ -1,0 +1,13 @@
+A1 PASS  foreign reads and writes isolated, zero side effects
+A5 PASS  Sydney and Perth dates, winter offset, pagination, literal search and CSV
+A2 PASS  12 concurrent callers and replay, one operation and two issuance events
+A3 PASS  changed course and changed payload both conflict, original response preserved
+A4 PASS  two eligible, two already certified and one incomplete
+A7 PASS  repeated revocation, single transition and audit
+Extra PASS  same key across actors, injected audit failure rolls back only affected learner
+Extra PASS  six competing keys for one eligible learner, one certificate and audit
+Generated 100,000 extra East rows in 1.80s
+List while CSV open: 0.719s
+A6 export 1: 1.125s, 100000 verified rows, SHA-256(body) ac0f57373d5e69808c74d6042677942cae314db10ebca53d559405108142f4a8
+A6 export 2: 0.593s, 100000 verified rows, SHA-256(body) ac0f57373d5e69808c74d6042677942cae314db10ebca53d559405108142f4a8
+A6 PASS  stable bytes and order, independent row oracle, filtered subset and West exclusion
