@@ -5,4 +5,4 @@ Start with the two-tenant fixture and HTTP invariants. Keep UI and API on the sa
 1. Implement and exercise A1–A5 and A7 against isolated fixtures.
 2. Exercise A6 over HTTP with a separate dataset, a live list request and two CSV comparisons.
 3. Connect the Vue console, verify in a browser, document startup, risks and evidence.
-4. Include the requested AI-assisted written responses and disclose the exception to the assessment rules.
+4. Include written responses under the updated instructions for Section 6.
