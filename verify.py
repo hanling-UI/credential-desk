@@ -1,0 +1,198 @@
+"""Black-box HTTP scenarios with additional direct checks of committed state."""
+import csv
+import hashlib
+import http.client
+import io
+import json
+import socket
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+from pathlib import Path
+
+import uvicorn
+
+import database as d
+from database import EAST, WEST
+
+LIST = "/api/certificates"
+EXPORT = LIST + "/export"
+ISSUE = "/api/issue"
+port = None
+
+
+def request(path, who=EAST, body=None, key=None, status=200):
+    headers = {"X-Actor": who, "Content-Type": "application/json"}
+    if key:
+        headers["Idempotency-Key"] = key
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    try:
+        client.request("GET" if body is None else "POST", path,
+                       None if body is None else json.dumps(body), headers)
+        response = client.getresponse()
+        raw = response.read()
+        assert response.status == status, (path, response.status, raw[:300])
+        if response.headers.get_content_type() == "text/csv":
+            return list(csv.reader(io.StringIO(raw.decode())))
+        return json.loads(raw)
+    finally:
+        client.close()
+
+
+def totals():
+    with d.connection() as db:
+        return tuple(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                     for table in ("certificates", "audit", "operations"))
+
+
+def scenarios():
+    safety = {"course_id": 1}
+    before = totals()
+    request(LIST, "unknown", status=401)
+    request(LIST+"/1", WEST, status=404)
+    request(LIST+"/1/revoke", WEST, {}, status=404)
+    request(ISSUE, WEST, safety, "foreign", 404)
+    assert request(LIST+"?tenant=East&q=E-2026", WEST)["total"] == 0
+    west = request(EXPORT+"?tenant=East", WEST)
+    assert len(west) == 16 and all(row[2].startswith("W-") for row in west[1:])
+    assert [r["id"] for r in request("/api/courses", WEST)["courses"]] == [101,102,103]
+    assert totals() == before == (30,30,0)
+    print("A1 PASS  foreign reads and writes isolated, zero side effects")
+
+    for actor, expected in [(EAST,"2026-01-11 00:30"), (WEST,"2026-01-10 21:30")]:
+        query = "?q=alex%20lee&sort=date&order=asc"
+        alex, = request(LIST+query, actor)["items"]
+        assert alex["issued_at"] == d.FIXED and alex["local_time"] == expected
+        assert request(LIST+f"/{alex['id']}", actor)["local_time"] == expected
+        assert request(EXPORT+query, actor)[1:] == [["Alex Lee","Safety 101",alex["serial"],expected[:10]]]
+        page = request(LIST+"?sort=date&order=asc&size=100", actor)["items"]
+        assert page == sorted(page, key=lambda r:(r["local_date"],r["id"]))
+        assert request(LIST+"?sort=date&order=asc&size=5&page=2", actor)["items"] == page[5:10]
+        assert request(LIST+"?q="+alex["serial"].lower(), actor)["total"] == 1
+    assert d.local("2026-07-10T13:30:00Z", "Australia/Sydney") == "2026-07-10 23:30"
+    print("A5 PASS  Sydney and Perth dates, winter offset, pagination, literal search and CSV")
+
+    gate = threading.Barrier(12)
+    def compete(_):
+        gate.wait(timeout=10)
+        return request(ISSUE, EAST, safety, "one")
+    with ThreadPoolExecutor(12) as pool:
+        results = list(pool.map(compete, range(12)))
+    original = results[0]
+    assert all(x == original for x in results) and request(ISSUE,EAST,safety,"one") == original
+    assert totals() == (32,32,1)
+    for result in original["outcomes"]:
+        if result["status"] == "issued":
+            events = request(LIST+f"/{result['certificate_id']}")["audit"]
+            assert [(r["actor"],r["action"]) for r in events] == [(EAST,"ISSUED")]
+    print("A2 PASS  12 concurrent callers and replay, one operation and two issuance events")
+    request(ISSUE,EAST,{"course_id":2},"one",409)
+    request(ISSUE,EAST,{**safety,"extra":1},"one",409)
+    assert request(ISSUE,EAST,safety,"one") == original and totals() == (32,32,1)
+    print("A3 PASS  changed course and changed payload both conflict, original response preserved")
+
+    assert original["counts"] == {"issued":2,"skipped":3,"failed":0}
+    assert [r.get("reason", r["status"]) for r in original["outcomes"]] == [
+        "Already certified","issued","Incomplete","issued","Already certified"]
+    assert request(ISSUE,EAST,safety,"two")["counts"]["skipped"] == 5
+    assert totals() == (32,32,2)
+    print("A4 PASS  two eligible, two already certified and one incomplete")
+
+    assert request(LIST+"/1/revoke", EAST, {})["changed"]
+    assert not request(LIST+"/1/revoke", EAST, {})["changed"]
+    record = request(LIST+"/1")
+    assert record["status"] == "REVOKED"
+    assert [(r["actor"],r["action"]) for r in record["audit"]] == [(EAST,"ISSUED"),(EAST,"REVOKED")]
+    assert request(ISSUE,EAST,safety,"one") == original
+    assert totals() == (32,33,2)
+    print("A7 PASS  repeated revocation, single transition and audit")
+
+    with d.connection(write=True) as db:
+        db.execute("""CREATE TRIGGER reject_test BEFORE INSERT ON audit WHEN NEW.actor='bob@west.test'
+                      AND (SELECT learner_id FROM certificates WHERE id=NEW.certificate_id)=102
+                      BEGIN SELECT RAISE(ABORT,'test failure'); END""")
+    failed = request(ISSUE,WEST,{"course_id":101},"one")
+    assert failed["counts"] == {"issued":1,"failed":1,"skipped":3}
+    assert request(LIST+"?q=Jordan",WEST)["total"] == 0 and totals() == (33,34,3)
+    print("Extra PASS  same key across actors, injected audit failure rolls back only affected learner")
+
+
+def growth():
+    start = time.monotonic()
+    d.generate()
+    print(f"Generated 100,000 extra East rows in {time.monotonic()-start:.2f}s")
+    query = "?q=benchmark&sort=learner&order=asc"
+    previous = None
+    for attempt in (1,2):
+        client = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        client.connect()
+        if attempt == 1:
+            # Limit read-ahead so the whole CSV cannot fit in the receiver's buffer.
+            client.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 131072)
+        start = time.monotonic()
+        try:
+            client.request("GET", EXPORT+query, headers={"X-Actor":EAST})
+            response = client.getresponse()
+            assert response.status == 200
+            head = response.readline()
+            assert head == b"Learner name,Course title,Serial number,Issue date\r\n"
+            if attempt == 1:
+                t = time.monotonic()
+                page = request(LIST+query)
+                assert page["total"] == 100000 and len(page["items"]) == 10
+                print(f"List while CSV open: {time.monotonic()-t:.3f}s")
+            raw = response.read()
+            elapsed = time.monotonic()-start
+            assert elapsed < 60
+        finally:
+            client.close()
+        digest = hashlib.sha256(raw).digest()
+        if previous:
+            assert digest == previous
+        previous = digest
+        count = 0
+        for pos, row in enumerate(csv.reader(io.StringIO(raw.decode()))):
+            # Independent oracle: 2,000 sorted names, each repeated in 50 insertion waves.
+            i = (pos % 50)*2000 + pos//50
+            day = date(2026,1,11)-timedelta(days=i%30)
+            assert row == [f"Benchmark {i%2000:04}","Field Operations",f"E-BENCH-{i:06}",str(day)], (pos,row)
+            if pos < 10 and attempt == 1:
+                assert page["items"][pos]["serial"] == row[2]
+            count += 1
+        assert count == 100000
+        print(f"A6 export {attempt}: {elapsed:.3f}s, {count} verified rows, SHA-256(body) {digest.hex()}")
+    assert request(LIST+"?q=Benchmark",WEST)["total"] == 0
+    assert len(request(EXPORT+"?q=Benchmark%200123&sort=serial&order=desc")) == 51
+    print("A6 PASS  stable bytes and order, independent row oracle, filtered subset and West exclusion")
+
+
+def main():
+    global port
+    if not __debug__:
+        raise RuntimeError("Run verification without -O")
+    original = d.DB
+    with tempfile.TemporaryDirectory() as directory, socket.socket() as sock:
+        d.DB = Path(directory)/"verify.sqlite3"
+        sock.bind(("127.0.0.1",0))
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config("app:app", log_level="error"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets":[sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic()+15
+            while not server.started:
+                if not thread.is_alive() or time.monotonic()>deadline:
+                    raise RuntimeError("Server did not start")
+                time.sleep(.02)
+            scenarios()
+            growth()
+        finally:
+            server.should_exit = True
+            thread.join(10)
+            d.DB = original
+
+
+if __name__ == "__main__":
+    main()
