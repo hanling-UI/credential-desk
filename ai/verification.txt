@@ -1,3 +1,8 @@
+......
+----------------------------------------------------------------------
+Ran 6 tests in 0.032s
+
+OK
 A1 PASS  foreign reads and writes isolated, zero side effects
 A5 PASS  Sydney and Perth dates, winter offset, pagination, literal search and CSV
 A2 PASS  12 concurrent callers and replay, one operation and two issuance events
@@ -6,8 +11,17 @@ A4 PASS  two eligible, two already certified and one incomplete
 A7 PASS  repeated revocation, single transition and audit
 Extra PASS  same key across actors, injected audit failure rolls back only affected learner
 Extra PASS  six competing keys for one eligible learner, one certificate and audit
-Generated 100,000 extra East rows in 1.80s
-List while CSV open: 0.719s
-A6 export 1: 1.125s, 100000 verified rows, SHA-256(body) ac0f57373d5e69808c74d6042677942cae314db10ebca53d559405108142f4a8
-A6 export 2: 0.593s, 100000 verified rows, SHA-256(body) ac0f57373d5e69808c74d6042677942cae314db10ebca53d559405108142f4a8
+Extra PASS  writer contention returns 503 and Retry-After, same key succeeds after unlock
+Extra PASS  foreign administrator rejected by both audit and operation constraints
+Extra PASS  Unicode canonical equivalence, case folding, Chinese, literal search and CSV quoting
+Extra PASS  all 20 tenant/sort/direction combinations across pages match CSV
+Extra PASS  conflicting course race, 10 identical responses and 10 conflicts
+Extra PASS  20 concurrent revocations, one change and one revocation event
+Extra PASS  fresh process recovers the same issuance result and committed revocation
+Extra PASS  multi-page failure fully rolls back, retry issues 201 once, replay and scoped page reads agree
+Generated 100,000 extra East rows in 2.30s
+List while server CSV iterator active: 1.156s
+A6 export 1: 1.640s, 100000 verified rows, SHA-256(body) ac0f57373d5e69808c74d6042677942cae314db10ebca53d559405108142f4a8
+A6 export 2: 0.718s, 100000 verified rows, SHA-256(body) ac0f57373d5e69808c74d6042677942cae314db10ebca53d559405108142f4a8
 A6 PASS  stable bytes and order, independent row oracle, filtered subset and West exclusion
+Extra PASS  100,000 already certified, 1,000 pages and streamed replay in 1.578s

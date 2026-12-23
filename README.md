@@ -10,7 +10,7 @@ From the repository root, with Python 3.11+ and the standard venv and pip module
 python run.py
 ```
 
-Open [the console](http://127.0.0.1:8000/) or [the API explorer](http://127.0.0.1:8000/docs). Use `python3` if required by your system. The launcher reuses matching dependencies or creates a local `.venv` and installs [the pinned packages](requirements.txt) from the configured Python package index. The first installation needs package access. Vue and its MIT license ship in `web/`. No Node build is needed. Stop the server with Ctrl+C. Set `PORT` to override 8000.
+Open [the console](http://127.0.0.1:8000/) or [the API explorer](http://127.0.0.1:8000/docs). Use `python3` if required by your system. The launcher reuses matching direct dependencies or creates a local `.venv` and installs [the requirements](requirements.txt) with [tested dependency constraints](constraints.txt). A first installation needs package index access. Vue and its MIT license ship in `web/`. No Node build is needed. Stop the server with Ctrl+C. Set `PORT` to override 8000.
 
 The first launch seeds 15 certificates per tenant in `data/console.sqlite3`. Restarting preserves changes. Point `CERT_DB` at an unused file for a fresh fixture. The demo trusts a caller-selected actor. Keep it on localhost.
 
@@ -19,7 +19,9 @@ The first launch seeds 15 certificates per tenant in `data/console.sqlite3`. Res
 | alice@east.test | East | Australia/Sydney | 1 | 1 |
 | bob@west.test | West | Australia/Perth | 101 | 16 |
 
-Select an actor at the top right. Click a learner for details and activity. Use the table headings or sort menu. Export includes all matching pages. **Bulk issue** previews eligibility and displays the outcome of every enrollment. If the response is lost, retry within the same dialog to reuse its key.
+Select an actor at the top right. Click a learner for details and activity. Use the table headings or sort menu. Export includes all matching pages. **Bulk issue** previews eligibility and displays the outcome of every enrollment.
+
+**Recover a lost response.** Return to the same actor in the same browser tab, even after refreshing. Select **Recover result**. The client looks up the committed operation first. If there is no result yet, use **Retry same request**. The tab retains only pending keys by actor and course. If session storage is unavailable the fallback lasts until page reload. Closing a tab can discard pending keys. The database still prevents duplicate issuance.
 
 ## Verify
 
@@ -27,7 +29,9 @@ Select an actor at the top right. Click a learner for details and activity. Use 
 python run.py --verify
 ```
 
-This starts a real HTTP server on a free loopback port, uses a fresh temporary database, and exits nonzero on any failed check. It works while the console is open. [The test code](verify.py) includes exact requests, assertions on persisted rows and an independent CSV oracle. Python 3.12.10 on Windows was used for the recorded run. It also tested isolated audit failure and six simultaneous **different** keys.
+The [verification suite](verify.py) runs [six unit tests](tests/test_units.py), starts a real HTTP server on a free loopback port and creates a temporary database. It exits nonzero on failure and can run alongside the console. Tests include an independent CSV oracle, 20-way races, a fresh process reading committed state, real lock contention, injected database failures, page boundaries and a 100,000-outcome replay. The injected 500 and 503 responses are expected. The suite verifies that both errors leave the operation retryable.
+
+**Optional browser suite.** Run `python run.py --ui-check`, open [the browser checks](http://127.0.0.1:8128/checks) and select **Run checks**. The [runner](tests/browser.js) drives the rendered Vue app. It drops a response after a real commit, reloads the page and counts submissions during recovery. The test server uses its own temporary database and test-only routes. Restart it and reload the page for another run. The file picker and disk destination are simulated for the large export test.
 
 For the large interactive dataset stop the normal server and run `python run.py --large`. With `CERT_DB` unset this creates or reuses **data/large.sqlite3**, leaving the normal fixture untouched. To generate only, use `python database.py --large` in a Python environment with the dependencies. The large fixture adds 100,000 East certificates to the original 15. A search for `Benchmark` selects exactly those 100,000 rows. An explicit `CERT_DB` overrides both defaults.
 
@@ -41,10 +45,11 @@ Send `X-Actor` on every API request. Unknown or missing actors receive 401. Acto
 | GET /api/certificates | Optional `q`, `sort`, `order`, `page` (1-based), `size` (1–100, default 10). Returns `items` and `total`. |
 | GET /api/certificates/export | Same search and order, no pagination. UTF-8 CSV with learner, course, serial and local issue date. |
 | GET /api/certificates/{id} | Certificate, UTC timestamp, local time, zone and audit history |
-| POST /api/issue | JSON `{"course_id":1}` and `Idempotency-Key` (1–128 characters). Returns one operation ID, counts and outcomes. |
+| POST /api/issue | JSON `{"course_id":1}` and `Idempotency-Key` (1–128 characters). Returns one operation ID, counts and all outcomes. The UI uses `?paged=true` to retrieve just the first 100 outcomes. |
+| GET /api/issue/result | Same actor and key headers. Pass `?page=2` for the next 100 outcomes. Unknown operations, other actors' results and missing pages return 404. This request cannot issue certificates. |
 | POST /api/certificates/{id}/revoke | No body required. Returns status and whether it changed. |
 
-Search is a literal substring of learner or serial, case-insensitive for ASCII. Sort by `date` (default), `learner`, `course`, `serial` or `status` with `order=asc` or `desc` (default). The final tie-breaker is certificate ID in the same direction. Date means tenant calendar day. The time shown beside it is informational. A certificate remains in search and CSV after revocation.
+Search matches a literal substring of learner or serial. Both operands use Unicode NFC normalization and case folding. Accents remain significant. Sort by `date` (default), `learner`, `course`, `serial` or `status` with `order=asc` or `desc` (default). Certificate ID breaks ties in the same direction. Date means tenant calendar day. The time shown beside it is informational. Revoked certificates remain in search and CSV.
 
 For example, in PowerShell
 
@@ -76,10 +81,11 @@ Use a fresh fixture. A2, A3 and A4 refer to the same initial Safety 101 operatio
 - Composite foreign keys bind courses, learners, enrollments and certificates to a tenant. The unique enrollment certificate survives revocation. Reissuing a revoked certificate is outside this demo.
 - SQLite `BEGIN IMMEDIATE` serializes writers before the replay lookup. The normalized request, response, certificate and audit changes commit together. A learner savepoint rolls back a constraint failure without losing other outcomes. A database-wide failure aborts the operation. Keys are scoped by tenant and actor and persist without expiration.
 - Local dates are materialized at issue time using IANA rules. Zones are fixed in the fixture. Changing a tenant zone would require an explicit historical-date policy and possibly a backfill.
-- List and export share a parameterized filter and allowlisted sort. Each export holds a read snapshot under WAL and fetches 1,024 rows per batch. SQLite can use temporary sort space. The browser buffers the downloaded Blob. Very long readers can delay WAL checkpoints.
-- Writes are synchronous with one SQLite writer, a 30-second lock wait and an in-memory outcomes list. The 100k target is for export. Large issuance jobs, unbounded replay storage, full Unicode case folding and authenticated access would need additional work for production. The fixture has no untrusted user-entered spreadsheet cells.
-- The recorded checks used existing Python packages. A clean source extraction was tested. Installation from an empty package cache depends on external index availability. No hosted repository or email submission is part of this local package.
+- List and export share a parameterized filter and allowlisted sort. Each export holds a read snapshot under WAL and fetches 1,024 rows per batch. The A6 test observes that the server iterator is still active after the list responds. SQLite can use temporary sort space. Long readers can delay WAL checkpoints. Normal downloads buffer a Blob. For 10,000+ matches, browsers with a native save picker also offer direct streaming to a selected file.
+- SQLite has a single writer. A 30-second lock timeout returns 503 with a Retry-After header. Other database errors before response streaming return a generic 500 and a reference for log lookup. An interrupted stream must be downloaded again.
+- The server processes 100 enrollments at a time inside one transaction. It stores each page and a summary, then streams full results for unpaged requests. This bounds Python batch memory. Long operations still hold the writer lock. The result archive has no automatic expiry. A production deployment would need a retention agreement, authenticated actors and a policy for untrusted spreadsheet cells.
+- Use a new database for assessment. Older demo files can replay their existing inline results. New table constraints do not retrofit existing SQLite tables. No hosted repository or email delivery is included in the local archive.
 
 ## Review materials
 
-See [session index](ai/session-index.csv), [evidence scope](ai/completeness.md) and [decision log](ai/decision-log.md). For the accompanying Git bundle, run `git clone credential-desk.bundle credential-desk` and then `git -C credential-desk rev-parse HEAD`. The source ZIP contains the same tracked files without Git metadata.
+See [session index](ai/session-index.csv), [evidence scope](ai/completeness.md) and [decision log](ai/decision-log.md). From the unpacked submission directory, run `git clone credential-desk.bundle review` and then `git -C review rev-parse HEAD`. Compare the output with `HEAD.txt`. The adjacent `credential-desk/` directory contains the tracked files for immediate use.
