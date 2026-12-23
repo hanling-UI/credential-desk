@@ -1,4 +1,5 @@
 """Disposable same-origin browser tests. Never attach these routes to the normal app."""
+
 import tempfile
 from pathlib import Path
 
@@ -15,11 +16,11 @@ def main(port):
 
     @tests.get("/checks")
     def check_runner():
-        return FileResponse(d.ROOT/"tests"/"browser.html")
+        return FileResponse(d.ROOT / "tests" / "browser.html")
 
     @tests.get("/checks.js")
     def check_suite():
-        return FileResponse(d.ROOT/"tests"/"browser.js")
+        return FileResponse(d.ROOT / "tests" / "browser.js")
 
     tests.mount("/", app)
     with tempfile.TemporaryDirectory() as directory:
@@ -27,8 +28,14 @@ def main(port):
         d.initialize()
         with d.connection(write=True) as db:
             db.execute("INSERT INTO courses VALUES(4,'East','Page boundary')")
-            db.executemany("INSERT INTO learners VALUES(?,'East',?)",
-                ((i,f"Page learner {i}") for i in range(500,601)))
-            db.execute("INSERT INTO enrollments SELECT 'East',4,id,1 FROM learners WHERE id BETWEEN 500 AND 600")
-        print(f"Open http://127.0.0.1:{port}/checks and select Run checks. Restart for a fresh fixture.")
-        uvicorn.run(tests, host="127.0.0.1",port=port,access_log=False)
+            db.executemany(
+                "INSERT INTO learners VALUES(?,'East',?)",
+                ((i, f"Page learner {i}") for i in range(500, 601)),
+            )
+            db.execute(
+                "INSERT INTO enrollments SELECT 'East',4,id,1 FROM learners WHERE id BETWEEN 500 AND 600"
+            )
+        print(
+            f"Open http://127.0.0.1:{port}/checks and select Run checks. Restart for a fresh fixture."
+        )
+        uvicorn.run(tests, host="127.0.0.1", port=port, access_log=False)
