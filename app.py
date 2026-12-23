@@ -2,16 +2,17 @@
 import csv
 import io
 import json
+import logging
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from database import ROOT, connection, initialize, issue, local, now
+from database import ROOT, connection, fold, initialize, issue, local, now
 
 
 @asynccontextmanager
@@ -21,6 +22,24 @@ async def lifespan(_):
 
 
 app = FastAPI(title="Certificate Console", lifespan=lifespan)
+
+
+@app.exception_handler(sqlite3.Error)
+async def database_error(request, exc):
+    # Record diagnostic details server-side without returning SQL or filesystem paths.
+    reference = uuid.uuid4().hex[:12]
+    code = getattr(exc, "sqlite_errorcode", 0) & 255
+    busy = code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    logging.getLogger("uvicorn.error").warning(
+        "database error ref=%s path=%s code=%s", reference, request.url.path, code
+    )
+    return JSONResponse(
+        status_code=503 if busy else 500,
+        headers={"Retry-After": "1"} if busy else {},
+        content={"code": "database_busy" if busy else "database_error",
+                 "detail": "Database busy. Retry shortly." if busy else "Storage operation failed.",
+                 "reference": reference},
+    )
 
 
 def identify(x_actor: Annotated[str | None, Header()] = None):
@@ -52,15 +71,15 @@ JOIN = """FROM certificates x
           JOIN learners l ON (l.tenant,l.id)=(x.tenant,x.learner_id)
           JOIN courses c ON (c.tenant,c.id)=(x.tenant,x.course_id)
           WHERE x.tenant=? """
-SORT = {"learner": "l.name COLLATE NOCASE", "serial": "x.serial", "course": "c.title COLLATE NOCASE",
+SORT = {"learner": "fold(l.name)", "serial": "x.serial", "course": "fold(c.title)",
         "date": "x.local_date", "status": "x.status"}
 
 
 def selection(actor: Actor, q: str = "", sort: Literal["learner","serial","course","date","status"] = "date",
               order: Literal["asc","desc"] = "desc"):
     clause, params = JOIN, [actor["tenant"]]
-    if term := q.strip().lower():
-        clause += " AND (instr(lower(l.name),?)>0 OR instr(lower(x.serial),?)>0)"
+    if term := fold(q.strip()):
+        clause += " AND (instr(fold(l.name),?)>0 OR instr(fold(x.serial),?)>0)"
         params.extend((term, term))
     # Within a calendar day order by immutable id, not by UTC timestamp.
     ordering = f" ORDER BY {SORT[sort]} {order}, x.id {order}"
@@ -81,7 +100,8 @@ def certificates(actor: Actor, query: Selection, page: int = Query(1, ge=1, le=1
     with connection() as db:
         total = db.execute("SELECT count(*) " + clause, params).fetchone()[0]
         rows = db.execute(SELECT + clause + ordering + " LIMIT ? OFFSET ?", [*params, size, (page-1)*size])
-        return {"items": [present(row, actor) for row in rows], "total": total, "page": page, "size": size}
+        return {"items": [present(row, actor) for row in rows], "total": total, "page": page, "size": size,
+                "tenant": actor["tenant"], "zone": actor["zone"]}
 
 
 def csv_chunks(query):

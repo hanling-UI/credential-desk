@@ -5,12 +5,14 @@ import http.client
 import io
 import json
 import socket
+import sqlite3
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 import uvicorn
 
@@ -34,6 +36,8 @@ def request(path, who=EAST, body=None, key=None, status=200):
         response = client.getresponse()
         raw = response.read()
         assert response.status == status, (path, response.status, raw[:300])
+        if status == 503:
+            assert response.getheader("Retry-After") == "1"
         if response.headers.get_content_type() == "text/csv":
             return list(csv.reader(io.StringIO(raw.decode())))
         return json.loads(raw)
@@ -128,6 +132,62 @@ def scenarios():
     print("Extra PASS  six competing keys for one eligible learner, one certificate and audit")
 
 
+def edge_cases():
+    # Exercise SQLite's actual lock path without a 30 second pause in the test suite.
+    before = totals()
+    timeout = d.BUSY_SECONDS
+    try:
+        with d.connection(write=True):
+            d.BUSY_SECONDS = .05
+            error = request(ISSUE, EAST, {"course_id": 3}, "locked", 503)
+            assert error["code"] == "database_busy" and error["reference"]
+    finally:
+        d.BUSY_SECONDS = timeout
+    assert totals() == before
+    assert request(ISSUE, EAST, {"course_id": 3}, "locked")["counts"]["issued"] == 1
+    print("Extra PASS  writer contention returns 503 and Retry-After, same key succeeds after unlock")
+
+    with d.connection(write=True) as db:
+        for sql in (
+            "INSERT INTO operations VALUES ('East','bob@west.test','bad','{}','{}')",
+            "INSERT INTO audit(tenant,certificate_id,actor,action,occurred_at) "
+            "VALUES('East',2,'bob@west.test','REVOKED','2026-03-01T00:00:00Z')",
+        ):
+            try:
+                db.execute(sql)
+            except sqlite3.IntegrityError as exc:
+                assert exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_FOREIGNKEY
+            else:
+                raise AssertionError("Tenant mismatch was accepted")
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    print("Extra PASS  foreign administrator rejected by both audit and operation constraints")
+
+    name = 'Élodie, "李" Straße_%'
+    with d.connection(write=True) as db:
+        db.execute("UPDATE learners SET name=? WHERE id=1", (name,))
+    for needle in ("Élodie", "E\u0301LODIE", "élodie", "李", "STRASSE", "_%", name):
+        q = "?" + urlencode({"q":needle})
+        assert request(LIST+q)["total"] == 1
+        assert request(EXPORT+q)[1:] == [[name, "Safety 101", "E-2026-00001", "2026-01-11"]]
+        assert request(LIST+q, WEST)["total"] == 0
+    print("Extra PASS  Unicode canonical equivalence, case folding, Chinese, literal search and CSV quoting")
+
+    for actor in (EAST, WEST):
+        for field in ("learner","serial","course","date","status"):
+            for order in ("asc","desc"):
+                query = f"?sort={field}&order={order}&q=2026"
+                rows = []
+                for page in range(1,15):
+                    result = request(LIST+query+f"&page={page}&size=3", actor)
+                    rows.extend(result["items"])
+                    if len(rows) >= result["total"]:
+                        break
+                assert len(rows) == result["total"] == len({r["id"] for r in rows})
+                assert request(EXPORT+query, actor)[1:] == [
+                    [r["learner"],r["course"],r["serial"],r["local_date"]] for r in rows]
+    print("Extra PASS  all 20 tenant/sort/direction combinations across pages match CSV")
+
+
 def growth():
     start = time.monotonic()
     d.generate()
@@ -196,6 +256,7 @@ def main():
                     raise RuntimeError("Server did not start")
                 time.sleep(.02)
             scenarios()
+            edge_cases()
             growth()
         finally:
             server.should_exit = True

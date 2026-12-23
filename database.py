@@ -1,6 +1,7 @@
 """Persistent fixtures and connection/transaction boundaries."""
 import os
 import sqlite3
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +12,12 @@ DB = Path(os.getenv("CERT_DB", ROOT / "data" / "console.sqlite3")).resolve()
 FIXED = "2026-01-10T13:30:00Z"
 EAST = "alice@east.test"
 WEST = "bob@west.test"
+BUSY_SECONDS = 30
+
+
+def fold(value):
+    """Use identical Unicode normalization for stored fields and user input."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", value).casefold())
 
 
 def local(stamp, zone):
@@ -24,9 +31,10 @@ def now():
 @contextmanager
 def connection(write=False):
     # A streaming iterator can resume on another worker. Never share across requests.
-    db = sqlite3.connect(DB, timeout=30, isolation_level=None, check_same_thread=False)
+    db = sqlite3.connect(DB, timeout=BUSY_SECONDS, isolation_level=None, check_same_thread=False)
     db.row_factory = sqlite3.Row
     try:
+        db.create_function("fold", 1, fold, deterministic=True)
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         yield db

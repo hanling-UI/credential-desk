@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS tenants (
 CREATE TABLE IF NOT EXISTS admins (
     email TEXT PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants
 );
+CREATE UNIQUE INDEX IF NOT EXISTS admin_scope ON admins(tenant,email);
 CREATE TABLE IF NOT EXISTS courses (
     id INTEGER PRIMARY KEY, tenant TEXT NOT NULL REFERENCES tenants, title TEXT NOT NULL,
     UNIQUE(tenant,id)
@@ -31,11 +32,13 @@ CREATE INDEX IF NOT EXISTS by_date ON certificates(tenant,local_date,id);
 CREATE TABLE IF NOT EXISTS operations (
     tenant TEXT NOT NULL, actor TEXT NOT NULL REFERENCES admins,
     key TEXT NOT NULL, request TEXT NOT NULL, result TEXT NOT NULL,
-    PRIMARY KEY(tenant,actor,key)
+    PRIMARY KEY(tenant,actor,key),
+    FOREIGN KEY(tenant,actor) REFERENCES admins(tenant,email)
 );
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY, tenant TEXT NOT NULL, certificate_id INTEGER NOT NULL,
     actor TEXT NOT NULL REFERENCES admins, action TEXT NOT NULL CHECK(action IN ('ISSUED','REVOKED')),
     occurred_at TEXT NOT NULL, UNIQUE(tenant,certificate_id,action),
-    FOREIGN KEY(tenant,certificate_id) REFERENCES certificates(tenant,id)
+    FOREIGN KEY(tenant,certificate_id) REFERENCES certificates(tenant,id),
+    FOREIGN KEY(tenant,actor) REFERENCES admins(tenant,email)
 );
