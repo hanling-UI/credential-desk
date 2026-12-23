@@ -37,7 +37,7 @@
           </div>
           <label class="account"
             ><span class="avatar">{{ actor.slice(0,2).toUpperCase() }}</span>
-            <select v-model="actor" aria-label="Admin actor" @change="switchActor">
+            <select v-model="actor" :disabled="exporting" aria-label="Admin actor" @change="switchActor">
               <option value="alice@east.test">alice@east.test</option>
               <option value="bob@west.test">bob@west.test</option></select
             ><icon name="down"></icon>
@@ -87,6 +87,10 @@
               ><icon name="down"></icon
             ></label>
           </div>
+          <label class="direct-save" v-if="canSave && !loading && !error">
+            <input type="checkbox" v-model="directSave" :disabled="exporting" />
+            Stream CSV directly to a file ({{ total.toLocaleString() }} matching certificates)
+          </label>
           <div v-if="loading" class="state" role="status">Loading certificates…</div>
           <div v-else-if="error" class="state" role="alert">
             {{ error }}<button @click="load">Retry</button>

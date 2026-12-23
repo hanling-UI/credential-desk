@@ -22,6 +22,11 @@ def main(port):
     def check_suite():
         return FileResponse(d.ROOT / "tests" / "browser.js")
 
+    @tests.post("/checks/large")
+    def large():
+        d.generate()
+        return {"ready": True}
+
     tests.mount("/", app)
     with tempfile.TemporaryDirectory() as directory:
         d.DB = Path(directory) / "browser.sqlite3"

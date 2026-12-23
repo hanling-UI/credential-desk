@@ -52,6 +52,7 @@ const consoleApp = createApp({
     error: '',
     loading: true,
     exporting: false,
+    directSave: false,
     notice: '',
     mode: '',
     fetching: false,
@@ -67,6 +68,9 @@ const consoleApp = createApp({
     confirming: false,
   }),
   computed: {
+    canSave() {
+      return this.total >= 10000 && typeof window.showSaveFilePicker === 'function';
+    },
     pendingCount() {
       return Object.keys(this.pending).length;
     },
@@ -98,7 +102,7 @@ const consoleApp = createApp({
         .join('')
         .slice(0, 2);
     },
-    async api(path, body, key, csv = false) {
+    async api(path, body, key, csv = false, file = null) {
       const headers = { 'X-Actor': this.actor };
       if (body) headers['Content-Type'] = 'application/json';
       if (key) headers['Idempotency-Key'] = key;
@@ -120,6 +124,11 @@ const consoleApp = createApp({
           error.status = response.status;
           throw error;
         }
+        if (file) {
+          const destination = await file.createWritable();
+          await response.body.pipeTo(destination, { signal: controller.signal });
+          return;
+        }
         return await (csv ? response.blob() : response.json());
       } catch (error) {
         if (error.name === 'AbortError') throw Error('Request timed out. Please retry.');
@@ -130,6 +139,7 @@ const consoleApp = createApp({
     },
     switchActor() {
       this.pending = pendingKeys(this.actor);
+      this.directSave = false;
       this.tenant = this.zone = '';
       this.q = this.notice = '';
       this.rows = [];
@@ -173,16 +183,27 @@ const consoleApp = createApp({
       this.exporting = true;
       this.notice = '';
       const actor = this.actor;
+      const path = list + '/export?' + this.query;
+      const filename = this.tenant + '-certificates.csv';
       try {
-        const data = await this.api(list + '/export?' + this.query, undefined, null, true);
+        if (this.canSave && this.directSave) {
+          const file = await window.showSaveFilePicker({
+            suggestedName: filename,
+            types: [{ description: 'CSV', accept: { 'text/csv': ['.csv'] } }],
+          });
+          if (actor === this.actor) await this.api(path, undefined, null, true, file);
+          return;
+        }
+        const data = await this.api(path, undefined, null, true);
         if (actor !== this.actor) return;
         const a = document.createElement('a');
         a.href = URL.createObjectURL(data);
-        a.download = this.tenant + '-certificates.csv';
+        a.download = filename;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 30000);
       } catch (err) {
-        if (actor === this.actor) this.notice = 'Export failed. ' + err.message;
+        if (actor === this.actor && err.name !== 'AbortError')
+          this.notice = 'Export failed. ' + err.message;
       } finally {
         this.exporting = false;
       }

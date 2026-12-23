@@ -390,6 +390,14 @@ footer button,
 .prev {
   transform: rotate(180deg);
 }
+.direct-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 23px 15px;
+  font-size: 13px;
+  color: var(--muted);
+}
 .state {
   min-height: 270px;
   display: grid;

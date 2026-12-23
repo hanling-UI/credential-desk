@@ -150,6 +150,38 @@ async function run() {
   await until(() => text('.outcomes').includes('Page learner 500'), 'Previous result page');
   click('Done');
   log('PASS  Course selection and result pagination across 101 issued learners');
+  // Replace only the file picker and destination. The browser reads the real CSV response.
+  const seeded = await fetch('/checks/large', { method: 'POST' });
+  check(seeded.ok, 'Large fixture');
+  let lines = 0,
+    closed = false;
+  const picker = win.showSaveFilePicker;
+  try {
+    win.showSaveFilePicker = async () => ({
+      createWritable: async () =>
+        new WritableStream({
+          write(bytes) {
+            for (const byte of bytes) if (byte === 10) lines++;
+          },
+          close() {
+            closed = true;
+          },
+        }),
+    });
+    search('Benchmark');
+    await until(
+      () => find('.direct-save input') && text('tbody').includes('Benchmark'),
+      'Large result controls',
+    );
+    find('.direct-save input').click();
+    await until(() => find('.direct-save input').checked, 'Direct save checkbox');
+    click('Export CSV');
+    await until(() => closed, 'Streamed export did not complete');
+    check(lines === 100001, 'Unexpected line count ' + lines);
+    log('PASS  Streamed CSV, 100,000 matches plus header, in-memory test destination');
+  } finally {
+    win.showSaveFilePicker = picker;
+  }
   log('ALL BROWSER CHECKS PASSED');
 }
 document.querySelector('#start').onclick = async (event) => {
