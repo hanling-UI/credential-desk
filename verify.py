@@ -52,6 +52,7 @@ def scenarios():
     before = totals()
     request(LIST, "unknown", status=401)
     request(LIST+"/1", WEST, status=404)
+    request(LIST+"/99999999999999999999999", WEST, status=404)
     request(LIST+"/1/revoke", WEST, {}, status=404)
     request(ISSUE, WEST, safety, "foreign", 404)
     assert request(LIST+"?tenant=East&q=E-2026", WEST)["total"] == 0
@@ -90,6 +91,8 @@ def scenarios():
     print("A2 PASS  12 concurrent callers and replay, one operation and two issuance events")
     request(ISSUE,EAST,{"course_id":2},"one",409)
     request(ISSUE,EAST,{**safety,"extra":1},"one",409)
+    request(ISSUE,EAST,[1],"one",409)
+    request(ISSUE,EAST,[1],"unused",422)
     assert request(ISSUE,EAST,safety,"one") == original and totals() == (32,32,1)
     print("A3 PASS  changed course and changed payload both conflict, original response preserved")
 
@@ -117,6 +120,12 @@ def scenarios():
     assert failed["counts"] == {"issued":1,"failed":1,"skipped":3}
     assert request(LIST+"?q=Jordan",WEST)["total"] == 0 and totals() == (33,34,3)
     print("Extra PASS  same key across actors, injected audit failure rolls back only affected learner")
+
+    with ThreadPoolExecutor(6) as pool:
+        distinct = list(pool.map(lambda n: request(ISSUE, EAST, {"course_id":2}, f"race-{n}"), range(6)))
+    assert sum(r["counts"]["issued"] for r in distinct) == 1
+    assert totals() == (34,35,9)
+    print("Extra PASS  six competing keys for one eligible learner, one certificate and audit")
 
 
 def growth():

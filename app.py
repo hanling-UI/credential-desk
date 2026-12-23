@@ -5,9 +5,9 @@ import json
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -107,6 +107,8 @@ def export_csv(actor: Actor, query: Selection):
 
 @app.get("/api/certificates/{cert_id}")
 def detail(cert_id: int, actor: Actor):
+    if not 0 < cert_id < 2**63:
+        raise HTTPException(404, "Certificate not found.")
     with connection() as db:
         args = (actor["tenant"], cert_id)
         row = db.execute(SELECT + JOIN + " AND x.id=?", args).fetchone()
@@ -121,6 +123,8 @@ def detail(cert_id: int, actor: Actor):
 
 @app.post("/api/certificates/{cert_id}/revoke")
 def revoke(cert_id: int, actor: Actor):
+    if not 0 < cert_id < 2**63:
+        raise HTTPException(404, "Certificate not found.")
     with connection(write=True) as db:
         args = (actor["tenant"], cert_id)
         changed = db.execute("""UPDATE certificates SET status='REVOKED'
@@ -151,7 +155,8 @@ def issue_one(db, actor, course_id, row, stamp):
 
 
 @app.post("/api/issue")
-def bulk_issue(actor: Actor, payload: dict, idempotency_key: Annotated[str, Header(min_length=1, max_length=128)]):
+def bulk_issue(actor: Actor, idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+               payload: Any = Body(default=None, examples=[{"course_id": 1}])):
     if not idempotency_key.strip():
         raise HTTPException(422, "Missing idempotency key.")
     scope = (actor["tenant"], actor["email"], idempotency_key)
@@ -163,6 +168,8 @@ def bulk_issue(actor: Actor, payload: dict, idempotency_key: Annotated[str, Head
                 raise HTTPException(409, "This key already belongs to a different request.")
             return json.loads(prior["result"])
 
+        if not isinstance(payload, dict):
+            raise HTTPException(422, "Expected a JSON object with course_id.")
         course_id = payload.get("course_id")
         if set(payload) != {"course_id"} or type(course_id) is not int or not 0 < course_id < 2**63:
             raise HTTPException(422, "Provide only an integer course_id.")

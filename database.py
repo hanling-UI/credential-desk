@@ -104,5 +104,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--large", action="store_true")
     args = parser.parse_args()
-    generate() if args.large else initialize()
+    if args.large:
+        if "CERT_DB" not in os.environ:
+            DB = ROOT / "data" / "large.sqlite3"
+        generate()
+    else:
+        initialize()
     print(DB)
