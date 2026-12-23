@@ -4,8 +4,11 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import socket
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -35,7 +38,8 @@ def request(path, who=EAST, body=None, key=None, status=200):
                        None if body is None else json.dumps(body), headers)
         response = client.getresponse()
         raw = response.read()
-        assert response.status == status, (path, response.status, raw[:300])
+        allowed = status if isinstance(status,tuple) else (status,)
+        assert response.status in allowed, (path, response.status, raw[:300])
         if status == 503:
             assert response.getheader("Retry-After") == "1"
         if response.headers.get_content_type() == "text/csv":
@@ -188,6 +192,76 @@ def edge_cases():
     print("Extra PASS  all 20 tenant/sort/direction combinations across pages match CSV")
 
 
+def races_and_recovery():
+    before = totals()
+    gate = threading.Barrier(20)
+    def conflict(n):
+        gate.wait(timeout=15)
+        result = request(ISSUE, EAST, {"course_id":1+n%2}, "mixed", (200,409))
+        return result if "operation_id" in result else None
+    with ThreadPoolExecutor(20) as pool:
+        responses = list(pool.map(conflict, range(20)))
+    successes = [r for r in responses if r is not None]
+    assert len(successes) == 10 and all(r == successes[0] for r in successes)
+    assert all((r is None) == (1+i%2 != successes[0]["course_id"]) for i,r in enumerate(responses))
+    assert totals() == (before[0],before[1],before[2]+1)
+    print("Extra PASS  conflicting course race, 10 identical responses and 10 conflicts")
+
+    gate = threading.Barrier(20)
+    def revoke(_):
+        gate.wait(timeout=15)
+        return request(LIST+"/2/revoke", EAST, {})["changed"]
+    with ThreadPoolExecutor(20) as pool:
+        assert sum(pool.map(revoke,range(20))) == 1
+    assert [e["action"] for e in request(LIST+"/2")["audit"]] == ["ISSUED","REVOKED"]
+    print("Extra PASS  20 concurrent revocations, one change and one revocation event")
+
+    # Re-open the same on-disk fixture in a fresh interpreter. No in-process cache is shared.
+    expected = request(ISSUE, EAST, {"course_id":1}, "one")
+    before = totals()
+    probe = """
+import json, database, app
+database.initialize()
+actor = app.identify(database.EAST)
+assert app.detail(2,actor)["status"] == "REVOKED"
+print(json.dumps(app.bulk_issue(actor, "one", payload={"course_id":1})))
+"""
+    result = subprocess.check_output([sys.executable,"-c",probe],env={**os.environ,"CERT_DB":str(d.DB)})
+    assert json.loads(result) == expected and totals() == before
+    print("Extra PASS  fresh process recovers the same issuance result and committed revocation")
+
+
+def paged_issue():
+    # Roll back an entire transaction after two result pages were already inserted.
+    with d.connection(write=True) as db:
+        db.execute("INSERT INTO courses VALUES(500,'East','Paged test')")
+        db.executemany("INSERT INTO learners VALUES(?,'East',?)", ((i,f"Starter {i}") for i in range(500,701)))
+        db.execute("""INSERT INTO enrollments SELECT 'East',500,id,1 FROM learners WHERE id BETWEEN 500 AND 700""")
+        db.execute("""CREATE TRIGGER fail_summary BEFORE INSERT ON operations WHEN NEW.key='paged'
+                      BEGIN SELECT RAISE(ABORT,'private injected error'); END""")
+    before = totals()
+    payload = {"course_id":500}
+    problem = request(ISSUE, EAST,payload,"paged",500)
+    assert "private" not in str(problem) and problem["code"] == "database_error"
+    assert totals() == before
+    with d.connection(write=True) as db:
+        assert not db.execute("SELECT 1 FROM operation_pages WHERE key='paged'").fetchone()
+        db.execute("DROP TRIGGER fail_summary")
+    first = request(ISSUE+"?paged=true", EAST,payload,"paged")
+    assert first["pages"]==3 and first["counts"]["issued"]==201
+    assert totals() == (before[0]+201,before[1]+201,before[2]+1)
+    captured = []
+    for i in range(1,4):
+        page = request(ISSUE+f"/result?page={i}",key="paged")
+        assert page["page"]==i and page["operation_id"]==first["operation_id"]
+        captured.extend(page["outcomes"])
+    assert [x["learner_id"] for x in captured] == list(range(500,701))
+    assert request(ISSUE,EAST,payload,"paged")["outcomes"] == captured
+    request(ISSUE+"/result",WEST,key="paged",status=404)
+    request(ISSUE+"/result?page=4",key="paged",status=404)
+    print("Extra PASS  multi-page failure fully rolls back, retry issues 201 once, replay and scoped page reads agree")
+
+
 def growth():
     start = time.monotonic()
     d.generate()
@@ -235,6 +309,18 @@ def growth():
     assert request(LIST+"?q=Benchmark",WEST)["total"] == 0
     assert len(request(EXPORT+"?q=Benchmark%200123&sort=serial&order=desc")) == 51
     print("A6 PASS  stable bytes and order, independent row oracle, filtered subset and West exclusion")
+    before = totals()
+    t = time.monotonic()
+    first = request(ISSUE+"?paged=true",EAST,{"course_id":900},"large")
+    assert first["pages"] == 1000 and first["counts"]["skipped"] == 100000
+    last = request(ISSUE+"/result?page=1000",key="large")
+    assert len(last["outcomes"]) == 100 and last["outcomes"][-1]["learner_id"] == 100999
+    whole = request(ISSUE,EAST,{"course_id":900},"large")
+    assert whole["operation_id"] == last["operation_id"] == first["operation_id"]
+    assert len(whole["outcomes"]) == 100000 and whole["outcomes"][-100:] == last["outcomes"]
+    assert all(row["learner_id"]==idx+1000 and row["status"]=="skipped" for idx,row in enumerate(whole["outcomes"]))
+    assert totals() == (before[0],before[1],before[2]+1)
+    print(f"Extra PASS  100,000 already certified, 1,000 pages and streamed replay in {time.monotonic()-t:.3f}s")
 
 
 def main():
@@ -257,6 +343,8 @@ def main():
                 time.sleep(.02)
             scenarios()
             edge_cases()
+            races_and_recovery()
+            paged_issue()
             growth()
         finally:
             server.should_exit = True

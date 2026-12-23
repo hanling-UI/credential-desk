@@ -174,8 +174,77 @@ def issue_one(db, actor, course_id, row, stamp):
         db.execute("RELEASE learner")
 
 
+PAGE_SIZE = 100
+Key = Annotated[str, Header(min_length=1, max_length=128)]
+
+
+def execute_course(db, actor, scope, request, course_id):
+    """Walk a stable keyset. Finish each SELECT before modifying joined tables."""
+    params = actor["tenant"], course_id
+    if not db.execute("SELECT 1 FROM courses WHERE tenant=? AND id=?", params).fetchone():
+        raise HTTPException(404, "Course not found.")
+    stamp = now()
+    counts = {"issued": 0, "skipped": 0, "failed": 0}
+    last_id, page = 0, 0
+    while True:
+        learners = db.execute("""SELECT l.id,l.name,e.complete,x.id AS existing
+            FROM enrollments e JOIN learners l ON (l.tenant,l.id)=(e.tenant,e.learner_id)
+            LEFT JOIN certificates x ON (x.tenant,x.course_id,x.learner_id)=(e.tenant,e.course_id,e.learner_id)
+            WHERE e.tenant=? AND e.course_id=? AND e.learner_id>?
+            ORDER BY e.learner_id LIMIT ?""", (*params, last_id, PAGE_SIZE)).fetchall()
+        if not learners and page:
+            break
+        outcomes = []
+        for row in learners:
+            outcome = issue_one(db,actor,course_id,row,stamp)
+            counts[outcome["status"]] += 1
+            outcomes.append({"learner_id": row["id"], "learner": row["name"], **outcome})
+            last_id = row["id"]
+        page += 1
+        db.execute("INSERT INTO operation_pages VALUES(?,?,?,?,?)", (*scope,page,json.dumps(outcomes)))
+        if len(learners) < PAGE_SIZE:
+            break
+    summary = {"operation_id":uuid.uuid4().hex, "course_id":course_id, "status":"completed",
+               "counts":counts, "pages":page}
+    db.execute("INSERT INTO operations VALUES(?,?,?,?,?)", (*scope,request,json.dumps(summary)))
+    return summary
+
+
+def read_page(db, scope, summary, page):
+    # Older databases stored the whole result in operations.result.
+    if not 1 <= page <= summary.get("pages", 1):
+        raise HTTPException(404, "Result page not found.")
+    if "outcomes" in summary:
+        return {**summary, "page":1, "pages":1}
+    data = db.execute("""SELECT outcomes FROM operation_pages
+                         WHERE tenant=? AND actor=? AND key=? AND page=?""", (*scope,page)).fetchone()
+    return {**summary, "page":page, "outcomes":json.loads(data[0])}
+
+
+def stream_outcomes(scope, summary):
+    # Each stored page is a JSON array. Join array interiors without rehydrating all rows.
+    with connection() as db:
+        chunks = db.execute("""SELECT outcomes FROM operation_pages
+                              WHERE tenant=? AND actor=? AND key=? ORDER BY page""", scope)
+        yield json.dumps(summary)[:-1] + ', "outcomes":['
+        for index,row in enumerate(chunks):
+            yield ("," if index else "") + row[0][1:-1]
+        yield "]}"
+
+
+@app.get("/api/issue/result")
+def operation_result(actor: Actor, idempotency_key: Key, page: int = Query(1,ge=1)):
+    """Retrieve a committed result without starting an operation."""
+    scope = actor["tenant"], actor["email"], idempotency_key
+    with connection() as db:
+        row = db.execute("SELECT result FROM operations WHERE tenant=? AND actor=? AND key=?",scope).fetchone()
+        if not row:
+            raise HTTPException(404,"Operation not found.")
+        return read_page(db,scope,json.loads(row[0]),page)
+
+
 @app.post("/api/issue")
-def bulk_issue(actor: Actor, idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+def bulk_issue(actor: Actor, idempotency_key: Key, paged: bool=False,
                payload: Any = Body(default=None, examples=[{"course_id": 1}])):
     if not idempotency_key.strip():
         raise HTTPException(422, "Missing idempotency key.")
@@ -186,28 +255,19 @@ def bulk_issue(actor: Actor, idempotency_key: Annotated[str, Header(min_length=1
         if prior:
             if prior["request"] != request:
                 raise HTTPException(409, "This key already belongs to a different request.")
-            return json.loads(prior["result"])
-
-        if not isinstance(payload, dict):
-            raise HTTPException(422, "Expected a JSON object with course_id.")
-        course_id = payload.get("course_id")
-        if set(payload) != {"course_id"} or type(course_id) is not int or not 0 < course_id < 2**63:
-            raise HTTPException(422, "Provide only an integer course_id.")
-        args = actor["tenant"], course_id
-        if not db.execute("SELECT 1 FROM courses WHERE tenant=? AND id=?", args).fetchone():
-            raise HTTPException(404, "Course not found.")
-        learners = db.execute("""SELECT l.id,l.name,e.complete,x.id AS existing
-            FROM enrollments e JOIN learners l ON (l.tenant,l.id)=(e.tenant,e.learner_id)
-            LEFT JOIN certificates x ON (x.tenant,x.course_id,x.learner_id)=(e.tenant,e.course_id,e.learner_id)
-            WHERE e.tenant=? AND e.course_id=? ORDER BY l.id""", args).fetchall()
-        stamp = now()
-        outcomes = [{"learner_id": row["id"], "learner": row["name"],
-                     **issue_one(db, actor, course_id, row, stamp)} for row in learners]
-        result = {"operation_id": uuid.uuid4().hex, "course_id": course_id, "status": "completed",
-                  "outcomes": outcomes,
-                  "counts": {s: sum(r["status"] == s for r in outcomes) for s in ("issued","skipped","failed")}}
-        db.execute("INSERT INTO operations VALUES(?,?,?,?,?)", (*scope, request, json.dumps(result)))
-        return result
+            summary = json.loads(prior["result"])
+        else:
+            if not isinstance(payload, dict):
+                raise HTTPException(422, "Expected a JSON object with course_id.")
+            course_id = payload.get("course_id")
+            if set(payload) != {"course_id"} or type(course_id) is not int or not 0 < course_id < 2**63:
+                raise HTTPException(422, "Provide only an integer course_id.")
+            summary = execute_course(db,actor,scope,request,course_id)
+        if paged or summary.get("pages",1) == 1:
+            if not paged and "outcomes" in summary:
+                return summary
+            return read_page(db,scope,summary,1)
+    return StreamingResponse(stream_outcomes(scope,summary), media_type="application/json")
 
 
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="console")

@@ -35,6 +35,14 @@ CREATE TABLE IF NOT EXISTS operations (
     PRIMARY KEY(tenant,actor,key),
     FOREIGN KEY(tenant,actor) REFERENCES admins(tenant,email)
 );
+-- Pages and summary become visible together at commit, even for a large course.
+CREATE TABLE IF NOT EXISTS operation_pages (
+    tenant TEXT NOT NULL, actor TEXT NOT NULL, key TEXT NOT NULL,
+    page INTEGER NOT NULL CHECK(page >= 1), outcomes TEXT NOT NULL,
+    PRIMARY KEY(tenant,actor,key,page),
+    FOREIGN KEY(tenant,actor,key) REFERENCES operations(tenant,actor,key)
+        ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY, tenant TEXT NOT NULL, certificate_id INTEGER NOT NULL,
     actor TEXT NOT NULL REFERENCES admins, action TEXT NOT NULL CHECK(action IN ('ISSUED','REVOKED')),
