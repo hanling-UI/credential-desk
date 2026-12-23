@@ -1,5 +1,7 @@
 # Interaction evidence
 
+> **Public redaction notice.** This public copy omits the wording of two user requests and two assistant replies about Section 6, repeated quotations in tool output, and the answer text inside the writing tool call. The conversation covered AI drafting, disclosure and a stated change to the independent-work rule. AI generated the Section 6 answers. The public transcript is incomplete. The original export is retained offline.
+
 One Codex desktop conversation was used for planning, implementation, testing, written responses and documentation. Its ID, recorded model, UTC time range and commits are in [the index](session-index.csv). Section 6 follows the revised instruction in the conversation allowing AI. No independent-authorship declaration is made.
 
 The JSONL is a chronological export derived from the local Codex event log. It retains recorded user requests, public assistant messages, tool inputs, outputs, failed commands, edits, timestamps and call IDs. The browser images remain attached to their original tool results. Edits made via the patch helper are visible inside the execution inputs. An execution can start work in a numbered cell and report its result in a later wait. Git records the resulting files.
